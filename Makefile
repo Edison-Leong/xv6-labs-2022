@@ -8,12 +8,14 @@
 K=kernel
 U=user
 
+# [NEW3.3] New copyin/copyinstr using per-process kernel page table
 OBJS = \
   $K/entry.o \
   $K/kalloc.o \
   $K/string.o \
   $K/main.o \
   $K/vm.o \
+  $K/vmcopyin.o \
   $K/proc.o \
   $K/swtch.o \
   $K/trampoline.o \

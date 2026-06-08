@@ -5,6 +5,8 @@
 #include "riscv.h"
 #include "defs.h"
 #include "fs.h"
+#include "spinlock.h" // [NEW3.2] needed for myproc() in kvmpa
+#include "proc.h"     // [NEW3.2] needed for myproc() in kvmpa
 
 /*
  * the kernel's page table.
@@ -370,6 +372,16 @@ copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
   return 0;
 }
 
+// [NEW3.3] Use simplified copyin that relies on user pages being mapped in kernel page table
+// The old copyin implementation is commented out below.
+// [NEW3.3] Simplified copyin: delegates to copyin_new in vmcopyin.c
+int
+copyin(pagetable_t pagetable, char *dst, uint64 srcva, uint64 len)
+{
+  return copyin_new(pagetable, dst, srcva, len);
+}
+
+/* [NEW3.3] Old copyin implementation replaced by copyin_new
 // Copy from user to kernel.
 // Copy len bytes to dst from virtual address srcva in a given page table.
 // Return 0 on success, -1 on error.
@@ -394,7 +406,16 @@ copyin(pagetable_t pagetable, char *dst, uint64 srcva, uint64 len)
   }
   return 0;
 }
+*/
 
+// [NEW3.3] Simplified copyinstr: delegates to copyinstr_new in vmcopyin.c
+int
+copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
+{
+  return copyinstr_new(pagetable, dst, srcva, max);
+}
+
+/* [NEW3.3] Old copyinstr implementation replaced by copyinstr_new
 // Copy a null-terminated string from user to kernel.
 // Copy bytes to dst from virtual address srcva in a given page table,
 // until a '\0', or max.
@@ -436,4 +457,103 @@ copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
   } else {
     return -1;
   }
+}
+*/
+
+/**
+ * @param pagetable 所要打印的页表
+ * @param level 页表的层级
+ */
+void
+_vmprint(pagetable_t pagetable, int level){
+  // there are 2^9 = 512 PTEs in a page table.
+  for(int i = 0; i < 512; i++){
+    pte_t pte = pagetable[i];
+    // PTE_V is a flag for whether the page table is valid
+    if(pte & PTE_V){
+      for (int j = 0; j < level; j++){
+        if (j) printf(" ");
+        printf("..");
+      }
+      uint64 child = PTE2PA(pte);
+      printf("%d: pte %p pa %p\n", i, pte, child);
+      if((pte & (PTE_R|PTE_W|PTE_X)) == 0){
+        // this PTE points to a lower-level page table.
+        _vmprint((pagetable_t)child, level + 1);
+      }
+    }
+  }
+}
+
+/**
+ * @brief vmprint 打印页表
+ * @param pagetable 所要打印的页表
+ */
+void
+vmprint(pagetable_t pagetable){
+  printf("page table %p\n", pagetable);
+  _vmprint(pagetable, 1);
+}
+
+// [NEW3.2] Helper function to map pages into a specific page table (similar to kvmmap)
+void uvmmap(pagetable_t pagetable, uint64 va, uint64 pa, uint64 sz, int perm){
+  if(mappages(pagetable, va, sz, pa, perm) != 0)
+    panic("uvmmap");
+}
+
+// [NEW3.2] Initialize an independent kernel page table for a process
+// Note: CLINT mapping is omitted here to align with xv6 2022 standards
+pagetable_t
+proc_kpt_init(void){
+  // Allocate a new page for the root page table
+  pagetable_t kpt = (pagetable_t) kalloc();
+  if (kpt == 0)
+    return 0;
+  
+  // Clear the allocated page
+  memset(kpt, 0, PGSIZE);
+
+  // 1. Map UART registers (for console output)
+  kvmmap(kpt, UART0, UART0, PGSIZE, PTE_R | PTE_W);
+
+  // 2. Map Virtio registers (for disk I/O)
+  kvmmap(kpt, VIRTIO0, VIRTIO0, PGSIZE, PTE_R | PTE_W);
+
+  // 3. Map PLIC (Platform Level Interrupt Controller)
+  kvmmap(kpt, PLIC, PLIC, 0x400000, PTE_R | PTE_W);
+
+  // 4. Map Kernel Text (Code) as Read-Only and Executable
+  // Important: No PTE_W allowed here to pass textwrite tests!
+  kvmmap(kpt, KERNBASE, KERNBASE, (uint64)etext - KERNBASE, PTE_R | PTE_X);
+
+  // 5. Map Kernel Data and physical memory as Read-Write
+  kvmmap(kpt, (uint64)etext, (uint64)etext, PHYSTOP - (uint64)etext, PTE_R | PTE_W);
+
+  // 6. Map trampoline code
+  kvmmap(kpt, TRAMPOLINE, (uint64)trampoline, PGSIZE, PTE_R | PTE_X);
+
+  // [NEW3.3/LABEL] No need to identity-map 0~PHYSTOP; UART, VIRTIO, PLIC,
+  // KERNBASE...PHYSTOP, and TRAMPOLINE are mapped individually above.
+  // The physical addresses obtained from user page tables by copyin_new
+  // fall within KERNBASE..PHYSTOP (kalloc range) and are already accessible.
+  // OLD: kvmmap(kpt, 0, 0, PHYSTOP, PTE_R | PTE_W); -- causes remap panic
+  // Note: We DO NOT call proc_mapstacks(kpt) here.
+  // The kernel stack will be mapped in allocproc() or a dedicated function.
+  
+  return kpt;
+}
+
+// [NEW3.2] Free a process's kernel page table without touching the shared kernel physical memory
+void proc_freekernelpt(pagetable_t kpt){
+for(int i = 0; i < 512; i++){
+    pte_t pte = kpt[i];
+    if(pte & PTE_V){
+      if((pte & (PTE_R|PTE_W|PTE_X)) == 0){
+        uint64 child = PTE2PA(pte);
+        proc_freekernelpt((pagetable_t)child);
+      }
+      kpt[i] = 0;
+    }
+  }
+  kfree((void*)kpt);
 }

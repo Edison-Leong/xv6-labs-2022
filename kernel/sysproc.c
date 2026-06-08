@@ -74,7 +74,35 @@ sys_sleep(void)
 int
 sys_pgaccess(void)
 {
-  // lab pgtbl: your code here.
+  // [NEW3.3] lab pgtbl: pgaccess() system call
+  struct proc *p = myproc();
+  uint64 base;       // starting virtual address
+  int len;           // number of pages to check
+  uint64 mask_addr;  // user-space address to write the bitmask
+
+  argaddr(0, &base);
+  argint(1, &len);
+  argaddr(2, &mask_addr);
+
+  if(len > 64)  // mask is a 64-bit unsigned int, cannot exceed 64 pages
+    return -1;
+
+  unsigned int mask = 0;
+
+  for(int i = 0; i < len; i++){
+    uint64 va = base + i * PGSIZE;
+    pte_t *pte = walk(p->pagetable, va, 0);
+    if(pte == 0)
+      return -1;
+    if((*pte & PTE_A)){
+      mask |= (1 << i);
+      *pte &= ~PTE_A;  // clear the accessed bit
+    }
+  }
+
+  if(copyout(p->pagetable, mask_addr, (char *)&mask, sizeof(mask)) < 0)
+    return -1;
+
   return 0;
 }
 #endif

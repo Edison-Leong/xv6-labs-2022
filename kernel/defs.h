@@ -173,6 +173,13 @@ uint64          walkaddr(pagetable_t, uint64);
 int             copyout(pagetable_t, uint64, char *, uint64);
 int             copyin(pagetable_t, char *, uint64, uint64);
 int             copyinstr(pagetable_t, char *, uint64, uint64);
+void            vmprint(pagetable_t);
+pagetable_t     proc_kpt_init(void); // [NEW3.2]
+void            proc_freekernelpt(pagetable_t); // [NEW3.2]
+void            uvmmap(pagetable_t, uint64, uint64, uint64, int); // [NEW3.2]
+int             copyin_new(pagetable_t, char *, uint64, uint64); // [NEW3.3]
+int             copyinstr_new(pagetable_t, char *, uint64, uint64); // [NEW3.3]
+void            u2kvmcopy(pagetable_t, pagetable_t, uint64, uint64); // [NEW3.3]
 
 // plic.c
 void            plicinit(void);

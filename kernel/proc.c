@@ -132,6 +132,15 @@ found:
     return 0;
   }
 
+  // [NEW3.3] Allocate a usyscall page for ugetpid() BEFORE proc_pagetable
+  // so that the USYSCALL mapping points to the real allocated page, not NULL.
+  if((p->usyscall = (struct usyscall *)kalloc()) == 0){
+    freeproc(p);
+    release(&p->lock);
+    return 0;
+  }
+  p->usyscall->pid = p->pid;
+
   // An empty user page table.
   p->pagetable = proc_pagetable(p);
   if(p->pagetable == 0){
@@ -140,6 +149,33 @@ found:
     return 0;
   }
 
+  // [NEW3.2] Allocate and initialize the independent kernel page table
+  p->kernelpt = proc_kpt_init();
+  if(p->kernelpt == 0){
+    freeproc(p);
+    release(&p->lock);
+    return 0;
+  }
+
+  // [NEW3.2] Allocate physical memory for the kernel stack
+  char *pa = kalloc();
+  if(pa == 0){
+    freeproc(p);
+    release(&p->lock);
+    return 0;
+  }
+  p->kstack_pa = (uint64)pa;   // [NEW3.2] Save the physical address to bypass the missing kvmpa
+  
+  // [NEW3.2] Map the kernel stack into the process's private kernel page table
+  uint64 va = KSTACK((int)(p - proc));
+  
+  if(mappages(p->kernelpt, va, PGSIZE, (uint64)pa, PTE_R | PTE_W) != 0){
+    freeproc(p);
+    release(&p->lock);
+    return 0;
+  }
+  p->kstack = va; // [NEW3.2] Save the virtual address of the kernel stack as before
+  
   // Set up new context to start executing at forkret,
   // which returns to user space.
   memset(&p->context, 0, sizeof(p->context));
@@ -161,6 +197,29 @@ freeproc(struct proc *p)
   if(p->pagetable)
     proc_freepagetable(p->pagetable, p->sz);
   p->pagetable = 0;
+
+  // [NEW3.2] Unmap the kernel stack and free its physical page
+  if(p->kstack)
+    uvmunmap(p->kernelpt, p->kstack, 1, 0);
+
+    // Safely free the physical page using our saved physical address.
+  if(p->kstack_pa)
+    kfree((void*)p->kstack_pa);
+
+  p->kstack_pa = 0;
+  p->kstack = 0;
+  
+  // [NEW3.3] Free the usyscall page
+  if(p->usyscall)
+    kfree((void*)p->usyscall);
+  p->usyscall = 0;
+
+  // [NEW3.2] Free the process's private kernel page table structures
+  if(p->kernelpt) {
+    proc_freekernelpt(p->kernelpt);
+    p->kernelpt = 0;
+  }
+
   p->sz = 0;
   p->pid = 0;
   p->parent = 0;
@@ -202,6 +261,15 @@ proc_pagetable(struct proc *p)
     return 0;
   }
 
+  // [NEW3.3] map the usyscall page just below the trapframe page, for ugetpid()
+  if(mappages(pagetable, USYSCALL, PGSIZE,
+              (uint64)(p->usyscall), PTE_R | PTE_U) < 0){
+    uvmunmap(pagetable, TRAMPOLINE, 1, 0);
+    uvmunmap(pagetable, TRAPFRAME, 1, 0);
+    uvmfree(pagetable, 0);
+    return 0;
+  }
+
   return pagetable;
 }
 
@@ -212,6 +280,8 @@ proc_freepagetable(pagetable_t pagetable, uint64 sz)
 {
   uvmunmap(pagetable, TRAMPOLINE, 1, 0);
   uvmunmap(pagetable, TRAPFRAME, 1, 0);
+  // [NEW3.3] Unmap the USYSCALL page from the user page table
+  uvmunmap(pagetable, USYSCALL, 1, 0);
   uvmfree(pagetable, sz);
 }
 
@@ -242,6 +312,9 @@ userinit(void)
   uvmfirst(p->pagetable, initcode, sizeof(initcode));
   p->sz = PGSIZE;
 
+  // [NEW3.3] Map the initial user page into the process's kernel page table for copyin_new
+  u2kvmcopy(p->pagetable, p->kernelpt, 0, p->sz);
+
   // prepare for the very first "return" from kernel to user.
   p->trapframe->epc = 0;      // user program counter
   p->trapframe->sp = PGSIZE;  // user stack pointer
@@ -264,9 +337,14 @@ growproc(int n)
 
   sz = p->sz;
   if(n > 0){
+    // [NEW3.3] Ensure we don't grow beyond PLIC (user memory limit)
+    if(sz + n > PLIC)
+      return -1;
     if((sz = uvmalloc(p->pagetable, sz, sz + n, PTE_W)) == 0) {
       return -1;
     }
+    // [NEW3.3] Map the newly allocated user pages into the kernel page table
+    u2kvmcopy(p->pagetable, p->kernelpt, sz - n, sz);
   } else if(n < 0){
     sz = uvmdealloc(p->pagetable, sz, sz + n);
   }
@@ -295,6 +373,9 @@ fork(void)
     return -1;
   }
   np->sz = p->sz;
+
+  // [NEW3.3] Copy user page mappings from parent to child's kernel page table
+  u2kvmcopy(np->pagetable, np->kernelpt, 0, np->sz);
 
   // copy saved user registers.
   *(np->trapframe) = *(p->trapframe);
@@ -460,7 +541,15 @@ scheduler(void)
         // before jumping back to us.
         p->state = RUNNING;
         c->proc = p;
+
+        // [NEW3.2] Switch the hardware satp register to the process's private kernel page table
+        w_satp(MAKE_SATP(p->kernelpt));
+        sfence_vma();
+
         swtch(&c->context, &p->context);
+
+        // [NEW3.2] Switch back to the global kernel page table when the process stops running
+        kvminithart();
 
         // Process is done running for now.
         // It should have changed its p->state before coming back.
