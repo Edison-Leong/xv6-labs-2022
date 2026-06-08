@@ -1,11 +1,10 @@
 OUTPUT_ARCH( "riscv" )
 ENTRY( _main )
 
-
 SECTIONS
 {
  . = 0x0;
- 
+
   .text : {
     *(.text .text.*)
   }
@@ -15,8 +14,9 @@ SECTIONS
     *(.srodata .srodata.*) /* do not need to distinguish this from .rodata */
     . = ALIGN(16);
     *(.rodata .rodata.*)
-    . = ALIGN(0x1000);
   }
+
+  . = ALIGN(0x1000); /* [NEW4.x] page-align to force separate LOAD segments */
 
   .data : {
     . = ALIGN(16);

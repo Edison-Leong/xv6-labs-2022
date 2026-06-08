@@ -36,3 +36,5 @@ entry("getpid");
 entry("sbrk");
 entry("sleep");
 entry("uptime");
+entry("sigalarm"); # [NEW4.3]
+entry("sigreturn"); # [NEW4.3]

@@ -115,6 +115,22 @@ printf(char *fmt, ...)
     release(&pr.lock);
 }
 
+// [NEW4.2] backtrace: walk the stack frames using frame pointers
+void
+backtrace(void)
+{
+  uint64 fp = r_fp();
+  uint64 bottom = PGROUNDDOWN(fp);
+  uint64 top = PGROUNDUP(fp);
+  while (fp >= bottom && fp < top) {
+    uint64 ra = *(uint64*)(fp - 8);
+    printf("%p\n", ra);
+    fp = *(uint64*)(fp - 16);
+    bottom = PGROUNDDOWN(fp);
+    top = PGROUNDUP(fp);
+  }
+}
+
 void
 panic(char *s)
 {
@@ -122,6 +138,7 @@ panic(char *s)
   printf("panic: ");
   printf(s);
   printf("\n");
+  backtrace(); // [NEW4.2] print backtrace on panic
   panicked = 1; // freeze uart output from other CPUs
   for(;;)
     ;

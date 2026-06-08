@@ -66,6 +66,7 @@ sys_sleep(void)
     }
     sleep(&ticks, &tickslock);
   }
+  backtrace(); // [NEW4.2] add backtrace in sys_sleep
   release(&tickslock);
   return 0;
 }
@@ -90,4 +91,34 @@ sys_uptime(void)
   xticks = ticks;
   release(&tickslock);
   return xticks;
+}
+
+// [NEW4.3] sigalarm system call
+uint64
+sys_sigalarm(void)
+{
+  int interval;
+  uint64 handler;
+  struct proc *p = myproc();
+
+  argint(0, &interval);
+  argaddr(1, &handler);
+
+  p->alarm_interval = interval;
+  p->alarm_handler = (void (*)())handler;
+  p->ticks_count = 0;
+  return 0;
+}
+
+// [NEW4.3] sigreturn system call
+uint64
+sys_sigreturn(void)
+{
+  struct proc *p = myproc();
+  // save a0 before memmove overwrites trapframe
+  uint64 a0 = p->alarm_trapframe->a0;
+  // restore trapframe from saved alarm trapframe
+  memmove(p->trapframe, p->alarm_trapframe, sizeof(struct trapframe));
+  p->is_alarming = 0;
+  return a0; // [NEW4.3] return saved a0 so that syscall stores it back in trapframe->a0
 }

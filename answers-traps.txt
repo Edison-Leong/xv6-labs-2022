@@ -1,0 +1,6 @@
+1. Registers a0-a7 hold function arguments. In main's call to printf, 13 is in a2 (3rd argument).
+2. The compiler inlined both f() and g(). There is no call to f or g in the assembly; main computes f(8)+1 = g(8)+1 = (8+3)+1 = 12 directly (li a1, 12).
+3. printf is at address 0x630.
+4. After jalr, ra = 0x38 (the address of the instruction after jalr, i.e., 0x34 + 4 = 0x38).
+5. Output: "HE110 World". 57616 = 0xE110 -> "HE110". String at i (0x00646c72) in little-endian: 72='r', 6c='l', 64='d', 00='\0' -> "rld". Result: "HE110 World". If RISC-V were big-endian, i should be 0x726c6400. 57616 would not need to change.
+6. "y=" will print whatever value happens to be in the a2 register (the 3rd argument register for varargs), since the call only provides 2 arguments but printf expects 3. The value is undefined/whatever was left in a2 from previous operations.
