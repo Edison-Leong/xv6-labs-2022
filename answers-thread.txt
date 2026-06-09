@@ -1,0 +1,14 @@
+[NEW7.2] Explanation of race condition causing missing keys:
+
+Two threads T1 and T2 both call put() with keys that hash to the same
+bucket i. Both find no existing entry (e == NULL) and proceed to the
+insert path. The insert() function does head insertion: *p = e (where
+p is &table[i]). If T1 executes insert() and sets table[i] to its new
+entry, but before T1's store becomes visible, T2 also reads table[i]
+(the old head) and does insert() with that same old head. T2 then
+overwrites table[i] with its own entry, losing T1's entry. The result
+is that T1's key is missing from the hash table when get() is called
+later.
+
+With per-bucket locks, we ensure that only one thread at a time can
+insert into a given bucket, preventing this lost-update race.
