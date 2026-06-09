@@ -63,6 +63,10 @@ void            ramdiskrw(struct buf*);
 void*           kalloc(void);
 void            kfree(void *);
 void            kinit(void);
+int             cowpage(pagetable_t, uint64);   // [NEW6.0.2]
+void*           cowalloc(pagetable_t, uint64);  // [NEW6.0.2]
+int             krefcnt(void*);                  // [NEW6.0.2]
+int             kaddrefcnt(void*);               // [NEW6.0.2]
 
 // log.c
 void            initlog(int, struct superblock*);

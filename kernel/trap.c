@@ -67,6 +67,13 @@ usertrap(void)
     syscall();
   } else if((which_dev = devintr()) != 0){
     // ok
+  } else if(r_scause() == 13 || r_scause() == 15) {
+    // [NEW6.0.4] page fault (13: load, 15: store) - handle COW
+    uint64 fault_va = r_stval();
+    if(fault_va >= p->sz
+       || cowpage(p->pagetable, fault_va) != 0
+       || cowalloc(p->pagetable, PGROUNDDOWN(fault_va)) == 0)
+      p->killed = 1;
   } else {
     printf("usertrap(): unexpected scause %p pid=%d\n", r_scause(), p->pid);
     printf("            sepc=%p stval=%p\n", r_sepc(), r_stval());
