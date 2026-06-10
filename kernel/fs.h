@@ -24,9 +24,16 @@ struct superblock {
 
 #define FSMAGIC 0x10203040
 
-#define NDIRECT 12
+// [NEW9.1] change NDIRECT from 12 to 11 to make room for doubly-indirect block
+//#define NDIRECT 12
+#define NDIRECT 11
 #define NINDIRECT (BSIZE / sizeof(uint))
-#define MAXFILE (NDIRECT + NINDIRECT)
+// [NEW9.1] doubly-indirect block: each of NINDIRECT entries points to an indirect block
+// which itself has NINDIRECT entries
+#define NDINDIRECT (NINDIRECT * NINDIRECT)
+// [NEW9.1] MAXFILE now includes NDINDIRECT; 11 direct + 256 indirect + 256*256 doubly-indirect
+//#define MAXFILE (NDIRECT + NINDIRECT)
+#define MAXFILE (NDIRECT + NINDIRECT + NDINDIRECT)
 
 // On-disk inode structure
 struct dinode {
@@ -35,7 +42,9 @@ struct dinode {
   short minor;          // Minor device number (T_DEVICE only)
   short nlink;          // Number of links to inode in file system
   uint size;            // Size of file (bytes)
-  uint addrs[NDIRECT+1];   // Data block addresses
+  // [NEW9.1] NDIRECT+2: NDIRECT direct, 1 indirect, 1 doubly-indirect
+  // uint addrs[NDIRECT+1];   // Data block addresses
+  uint addrs[NDIRECT+2];   // Data block addresses
 };
 
 // Inodes per block.
