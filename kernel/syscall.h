@@ -20,3 +20,5 @@
 #define SYS_link   19
 #define SYS_mkdir  20
 #define SYS_close  21
+#define SYS_mmap   22  // [NEW10.0.2] mmap syscall
+#define SYS_munmap 23  // [NEW10.0.2] munmap syscall

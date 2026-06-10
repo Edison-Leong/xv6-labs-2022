@@ -22,6 +22,8 @@ int getpid(void);
 char* sbrk(int);
 int sleep(int);
 int uptime(void);
+void* mmap(void*, int, int, int, int, int);   // [NEW10.0.3]
+int munmap(void*, int);                        // [NEW10.0.3]
 
 // ulib.c
 int stat(const char*, struct stat*);

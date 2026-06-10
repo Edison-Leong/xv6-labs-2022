@@ -474,6 +474,99 @@ sys_exec(void)
   return -1;
 }
 
+// [NEW10.0.7] mmap system call
+uint64
+sys_mmap(void)
+{
+  uint64 addr;
+  int length;
+  int prot;
+  int flags;
+  int vfd;
+  struct file *vfile;
+  int offset;
+  uint64 err = 0xffffffffffffffff;
+
+  argaddr(0, &addr);
+  argint(1, &length);
+  argint(2, &prot);
+  argint(3, &flags);
+  if(argfd(4, &vfd, &vfile) < 0)
+    return err;
+  argint(5, &offset);
+
+  // lab spec says addr and offset are always 0
+  if(addr != 0 || offset != 0 || length < 0)
+    return err;
+
+  // file not writable: can't have PROT_WRITE with MAP_SHARED
+  if(vfile->writable == 0 && (prot & PROT_WRITE) && flags == MAP_SHARED)
+    return err;
+
+  struct proc *p = myproc();
+  if(p->sz + length > MAXVA)
+    return err;
+
+  for(int i = 0; i < NVMA; i++){
+    if(p->vma[i].used == 0){
+      p->vma[i].used = 1;
+      p->vma[i].addr = p->sz;
+      p->vma[i].len = length;
+      p->vma[i].prot = prot;
+      p->vma[i].flags = flags;
+      p->vma[i].vfile = vfile;
+      p->vma[i].offset = offset;
+      filedup(vfile);
+      p->sz += length;
+      return p->vma[i].addr;
+    }
+  }
+  return err;
+}
+
+// [NEW10.0.7] munmap system call
+uint64
+sys_munmap(void)
+{
+  uint64 addr;
+  int length;
+
+  argaddr(0, &addr);
+  argint(1, &length);
+
+  struct proc *p = myproc();
+  for(int i = 0; i < NVMA; i++){
+    if(p->vma[i].used){
+      // munmap range must be at start, end, or cover entire VMA
+      if(p->vma[i].addr == addr){
+        // unmap from the start
+        p->vma[i].addr += length;
+        p->vma[i].len -= length;
+      } else if(addr + length == p->vma[i].addr + p->vma[i].len){
+        // unmap from the end
+        p->vma[i].len -= length;
+      } else {
+        continue;
+      }
+
+      // if MAP_SHARED and writable, write back to file
+      if(p->vma[i].flags == MAP_SHARED && (p->vma[i].prot & PROT_WRITE))
+        filewrite(p->vma[i].vfile, addr, length);
+
+      // unmap the pages from the page table
+      uvmunmap(p->pagetable, addr, length / PGSIZE, 1);
+
+      // if entire VMA is unmapped, clean up
+      if(p->vma[i].len == 0){
+        fileclose(p->vma[i].vfile);
+        p->vma[i].used = 0;
+      }
+      return 0;
+    }
+  }
+  return -1;
+}
+
 uint64
 sys_pipe(void)
 {

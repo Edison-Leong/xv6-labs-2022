@@ -36,3 +36,5 @@ entry("getpid");
 entry("sbrk");
 entry("sleep");
 entry("uptime");
+entry("mmap");    # [NEW10.0.3] mmap stub
+entry("munmap");  # [NEW10.0.3] munmap stub

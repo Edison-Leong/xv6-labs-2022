@@ -5,6 +5,10 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#include "fcntl.h"      // [NEW10.0.8] for PROT_* etc
+#include "fs.h"         // [NEW10.0.8] for NDIRECT
+#include "sleeplock.h"  // [NEW10.0.8] for sleeplock
+#include "file.h"       // [NEW10.0.8] for struct file
 
 struct spinlock tickslock;
 uint ticks;
@@ -27,6 +31,60 @@ void
 trapinithart(void)
 {
   w_stvec((uint64)kernelvec);
+}
+
+// [NEW10.0.8] handle page faults for mmap lazy allocation
+int
+mmap_handler(uint64 va, uint64 cause)
+{
+  struct proc *p = myproc();
+  int i;
+
+  // find the VMA that contains va
+  for(i = 0; i < NVMA; i++){
+    if(p->vma[i].used && p->vma[i].addr <= va &&
+       va < p->vma[i].addr + p->vma[i].len)
+      break;
+  }
+  if(i == NVMA)
+    return -1;
+
+  // set PTE permissions based on VMA prot
+  int pte_flags = PTE_U;
+  if(p->vma[i].prot & PROT_READ)  pte_flags |= PTE_R;
+  if(p->vma[i].prot & PROT_WRITE) pte_flags |= PTE_W;
+  if(p->vma[i].prot & PROT_EXEC)  pte_flags |= PTE_X;
+
+  struct file *vf = p->vma[i].vfile;
+  // read fault on non-readable file
+  if(cause == 13 && vf->readable == 0)
+    return -1;
+  // write fault on non-writable file
+  if(cause == 15 && vf->writable == 0)
+    return -1;
+
+  // allocate a physical page
+  char *pa = kalloc();
+  if(pa == 0)
+    return -1;
+  memset(pa, 0, PGSIZE);
+
+  // read file content at the correct offset
+  ilock(vf->ip);
+  int off = p->vma[i].offset + PGROUNDDOWN(va - p->vma[i].addr);
+  if(readi(vf->ip, 0, (uint64)pa, off, PGSIZE) == 0){
+    iunlock(vf->ip);
+    kfree(pa);
+    return -1;
+  }
+  iunlock(vf->ip);
+
+  // map the page into user address space
+  if(mappages(p->pagetable, PGROUNDDOWN(va), PGSIZE, (uint64)pa, pte_flags) != 0){
+    kfree(pa);
+    return -1;
+  }
+  return 0;
 }
 
 //
@@ -67,6 +125,16 @@ usertrap(void)
     syscall();
   } else if((which_dev = devintr()) != 0){
     // ok
+  } else if(r_scause() == 13 || r_scause() == 15) {
+    // [NEW10.0.8] page fault handling for mmap lazy allocation
+    uint64 fault_va = r_stval();
+    if(PGROUNDUP(p->trapframe->sp) - 1 < fault_va && fault_va < p->sz){
+      if(mmap_handler(fault_va, r_scause()) != 0)
+        p->killed = 1;
+    } else {
+      // va not in mmap region, kill the process
+      p->killed = 1;
+    }
   } else {
     printf("usertrap(): unexpected scause %p pid=%d\n", r_scause(), p->pid);
     printf("            sepc=%p stval=%p\n", r_sepc(), r_stval());

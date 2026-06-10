@@ -247,6 +247,11 @@ UPROGS += \
 	$U/_bigfile
 endif
 
+ifeq ($(LAB),mmap)    # [NEW10.0.1] add mmaptest
+UPROGS += \
+	$U/_mmaptest
+endif
+
 
 
 ifeq ($(LAB),net)
